@@ -1,13 +1,14 @@
-export type Language = 'en' | 'fa'
+export type Language = 'en' | 'fa' | 'zh-CN'
 
 const storageKey = 'gamepath-language'
 
 export function savedLanguage(): Language {
   try {
     const stored = window.localStorage.getItem(storageKey)
-    return stored === 'fa' || (stored === null && window.navigator.language.toLowerCase().startsWith('fa'))
-      ? 'fa'
-      : 'en'
+    if (stored === 'en' || stored === 'fa' || stored === 'zh-CN') return stored
+    const browserLanguage = window.navigator.language.toLowerCase()
+    if (browserLanguage.startsWith('fa')) return 'fa'
+    return browserLanguage.startsWith('zh') ? 'zh-CN' : 'en'
   } catch {
     return 'en'
   }
