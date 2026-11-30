@@ -84,65 +84,14 @@ fn search(link_mtu: u16, mut fits: impl FnMut(u16) -> Option<bool>) -> Option<u1
 
 /// One echo of a `size`-byte packet with Don't Fragment set: `Some(Some(rtt))`
 /// when it came back whole, `Some(None)` when it did not.
-#[cfg(windows)]
 fn echo(destination: Ipv4Addr, size: u16, timeout: Duration) -> Option<Option<Duration>> {
-    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
-    #[cfg(target_pointer_width = "32")]
-    use windows_sys::Win32::NetworkManagement::IpHelper::ICMP_ECHO_REPLY as EchoReply;
-    #[cfg(target_pointer_width = "64")]
-    use windows_sys::Win32::NetworkManagement::IpHelper::ICMP_ECHO_REPLY32 as EchoReply;
-    use windows_sys::Win32::NetworkManagement::IpHelper::{
-        IP_FLAG_DF, IP_OPTION_INFORMATION, IP_SUCCESS, IcmpCloseHandle, IcmpCreateFile,
-        IcmpSendEcho,
-    };
-
-    let payload = usize::from(size.checked_sub(ECHO_HEADERS)?);
-    let request = vec![0x61_u8; payload];
-    // ICMP_ECHO_REPLY, the echoed data, room for an ICMP error and the
-    // IO_STATUS_BLOCK, as IcmpSendEcho's documentation asks.
-    let mut reply = vec![0_u8; payload + 128];
-    let options = IP_OPTION_INFORMATION {
-        Ttl: 128,
-        Tos: 0,
-        Flags: IP_FLAG_DF as u8,
-        OptionsSize: 0,
-        OptionsData: std::ptr::null_mut(),
-    };
-    let timeout_ms = u32::try_from(timeout.as_millis())
-        .unwrap_or(u32::MAX)
-        .max(1);
-    let replies = unsafe {
-        let handle = IcmpCreateFile();
-        if handle == INVALID_HANDLE_VALUE {
-            return None;
-        }
-        let replies = IcmpSendEcho(
-            handle,
-            u32::from_le_bytes(destination.octets()),
-            request.as_ptr().cast(),
-            payload as u16,
-            &options,
-            reply.as_mut_ptr().cast(),
-            reply.len() as u32,
-            timeout_ms,
-        );
-        IcmpCloseHandle(handle);
-        replies
-    };
-    if replies == 0 {
-        return Some(None);
-    }
-    // Windows uses the REPLY32 layout on 64-bit hosts; embedded pointers are never dereferenced.
-    let reply = unsafe { reply.as_ptr().cast::<EchoReply>().read_unaligned() };
+    let payload = size.checked_sub(ECHO_HEADERS)?;
+    let reply = crate::icmp_echo::send(destination, None, payload, true, timeout)?;
     Some(
-        (reply.Status == IP_SUCCESS && usize::from(reply.DataSize) == payload)
-            .then(|| Duration::from_millis(u64::from(reply.RoundTripTime))),
+        reply
+            .filter(|reply| reply.succeeded() && reply.data_size == payload)
+            .map(|reply| reply.round_trip),
     )
-}
-
-#[cfg(not(windows))]
-fn echo(_destination: Ipv4Addr, _size: u16, _timeout: Duration) -> Option<Option<Duration>> {
-    None
 }
 
 #[cfg(test)]

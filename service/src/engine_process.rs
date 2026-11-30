@@ -19,6 +19,14 @@ use windows_sys::Win32::System::JobObjects::{
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+/// Starts every error about an engine that died on its own, which the client
+/// restarts the session for instead of waiting out further status requests.
+pub(crate) const EXITED: &str = "native engine exited unexpectedly";
+
+/// A write to a dying engine's stdin fails a moment before the process is
+/// reported as exited.
+const EXIT_SETTLE: Duration = Duration::from_millis(250);
+
 /// How long a request may go unanswered. A request reads the engine's reply
 /// while holding its slot's lock, so an engine stuck mid-command used to hold
 /// the slot forever: observed live, a stop that never returned left both
@@ -133,6 +141,27 @@ impl EngineProcess {
         Ok(response["result"].clone())
     }
 
+    /// Why the engine is gone, when it has exited without being asked to.
+    pub(crate) fn exited(&mut self) -> Option<String> {
+        let status = self.child.try_wait().ok()??;
+        Some(describe_exit(status.code()))
+    }
+
+    /// [`Self::exited`] after a failed request, allowing the process the
+    /// moment it takes to finish dying.
+    pub(crate) fn exited_after_failure(&mut self) -> Option<String> {
+        let deadline = Instant::now() + EXIT_SETTLE;
+        loop {
+            if let Some(exit) = self.exited() {
+                return Some(exit);
+            }
+            if Instant::now() >= deadline {
+                return None;
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+    }
+
     /// Asks the engine to remove what it installed before it is killed. A
     /// bare kill skips the engine's own teardown, which is what removes its
     /// half-default routes; without it they outlive the session.
@@ -174,6 +203,20 @@ fn await_response(
             _ => return Err("native engine returned a mismatched response".into()),
         }
     }
+}
+
+fn describe_exit(code: Option<i32>) -> String {
+    let Some(code) = code else {
+        return EXITED.to_owned();
+    };
+    let code = code as u32;
+    let meaning = match code {
+        0xC000_0005 => " (access violation)",
+        0xC000_00FD => " (stack overflow)",
+        0xC000_0409 => " (fail-fast)",
+        _ => "",
+    };
+    format!("{EXITED} with code 0x{code:08X}{meaning}")
 }
 
 impl Drop for EngineProcess {
@@ -247,6 +290,19 @@ mod tests {
         drop(lines);
         let error = await_response(&responses, 1, "stop-wireguard-session").unwrap_err();
         assert!(error.contains("stopped unexpectedly"), "{error}");
+    }
+
+    #[test]
+    fn a_crashed_engine_is_named_with_its_exception() {
+        assert_eq!(
+            describe_exit(Some(0xC000_0005_u32 as i32)),
+            format!("{EXITED} with code 0xC0000005 (access violation)")
+        );
+        assert_eq!(
+            describe_exit(Some(101)),
+            format!("{EXITED} with code 0x00000065")
+        );
+        assert_eq!(describe_exit(None), EXITED);
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! Start, stop, status and live updates for one session slot.
 
 use crate::bypass_routes::BypassRoutes;
-use crate::engine_process::EngineProcess;
+use crate::engine_process::{EXITED, EngineProcess};
 use crate::l2tp::{
     L2tpSession, apply_direct_l2tp_prefixes, apply_direct_l2tp_routes, connect_l2tp_nodes,
     direct_l2tp_prefixes, native_l2tp_result, probe_direct_l2tp, sample_l2tp_usage,
@@ -813,13 +813,31 @@ pub(crate) fn session_status(id: SlotId, registry: &Arc<Registry>) -> Result<Val
     // engine answered let a slow engine reply expire a working session.
     runtime.renew_lease();
     let engine = runtime.engine.as_mut().ok_or("no active network session")?;
-    let mut result = engine.request("wireguard-session-status", json!({}))?;
-    let capture = engine.request("packet-capture-status", json!({}))?;
+    let status = match engine.exited() {
+        Some(exit) => Err(exit),
+        None => engine_status(engine),
+    };
+    let (mut result, capture) = match status {
+        Ok(status) => status,
+        Err(error) => {
+            let error = engine.exited_after_failure().unwrap_or(error);
+            if error.starts_with(EXITED) {
+                runtime.warn(&error);
+            }
+            return Err(error);
+        }
+    };
     if let Some(object) = result.as_object_mut() {
         object.insert("capture".into(), capture);
     }
     result["lanProxy"] = lan_proxy_status(&mut runtime);
     Ok(result)
+}
+
+fn engine_status(engine: &mut EngineProcess) -> Result<(Value, Value), String> {
+    let session = engine.request("wireguard-session-status", json!({}))?;
+    let capture = engine.request("packet-capture-status", json!({}))?;
+    Ok((session, capture))
 }
 
 fn native_l2tp_status(runtime: &mut SessionSlot) -> Value {

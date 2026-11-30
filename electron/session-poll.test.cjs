@@ -3,7 +3,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const test = require('node:test')
 const vm = require('node:vm')
-const { SessionLease, SERVICE_LEASE_MS } = require('./session-lease.cjs')
+const { SessionLease, SERVICE_LEASE_MS, ENGINE_EXITED } = require('./session-lease.cjs')
 
 // Run the actual main-process poll without launching Electron or its service.
 const main = fs.readFileSync(path.join(__dirname, 'main.cjs'), 'utf8')
@@ -27,6 +27,7 @@ function fixture(request) {
     refreshDesktopStatus: () => desktopUpdates.push([context.state.session.status, context.lastRuntimeState]),
     logger: { warn() {}, info() {}, error() {} },
     sessionExclusive: async (work) => work(),
+    scheduleSessionRecovery: (lost) => effects.push(`recover:${lost.relayId ?? 'none'}`),
   })
   vm.runInContext(source, context)
   return { context, effects, desktopUpdates, clock, poll: () => context.pollSessionStatus() }
@@ -117,7 +118,7 @@ test('three failed polls still clean up the session they belong to', async () =>
   await f.poll()
   assert.equal(f.context.state.session.status, 'error')
   assert.deepEqual(commands, ['session-status', 'session-status', 'session-status', 'stop-session'])
-  assert.deepEqual(f.effects, ['stop-polling', 'end'])
+  assert.deepEqual(f.effects, ['stop-polling', 'end', 'recover:none'])
   assert.equal(f.desktopUpdates.at(-1)[0], 'error')
 })
 
@@ -182,4 +183,21 @@ test('a service that refuses the connection is given up on quickly', async () =>
   assert.equal(f.context.state.session.status, 'connected')
   await f.poll()
   assert.equal(f.context.state.session.status, 'error')
+})
+
+test('an engine that died is given up on the first poll and restarted on its relay', async () => {
+  const commands = []
+  const f = fixture(async (command) => {
+    commands.push(command)
+    if (command === 'session-status') {
+      throw Object.assign(new Error('native engine exited unexpectedly with code 0xC0000005 (access violation)'), {
+        code: ENGINE_EXITED,
+      })
+    }
+  })
+  f.context.state.session = { status: 'connected', mode: 'relay', relayId: 'frankfurt' }
+  await f.poll()
+  assert.equal(f.context.state.session.status, 'error')
+  assert.deepEqual(commands, ['session-status', 'stop-session'])
+  assert.deepEqual(f.effects, ['stop-polling', 'end', 'recover:frankfurt'])
 })

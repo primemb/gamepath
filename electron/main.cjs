@@ -307,6 +307,7 @@ const SESSION_POLL_MS = 3000
 const logger = require('./logger.cjs')
 const { deriveJourney } = require('./journey.cjs')
 const { SessionLease } = require('./session-lease.cjs')
+const { SessionRecovery } = require('./session-recovery.cjs')
 
 let sessionKeepAlive = null
 let sessionPollInFlight = false
@@ -316,6 +317,8 @@ let lastRuntimeState = null
 // When repeated status failures mean the session is really gone; see
 // session-lease.cjs for why an unanswered request is not enough.
 const sessionLease = new SessionLease()
+const sessionRecovery = new SessionRecovery()
+let recoveryTimer = null
 
 /**
  * Loss the session is experiencing right now, from the engine's smoothed
@@ -1139,6 +1142,8 @@ function registerIpc() {
 
   ipcMain.handle('engine:start', () =>
     sessionExclusive(async () => {
+      cancelSessionRecovery()
+      sessionRecovery.reset()
       await startSession()
       return publicState()
     }),
@@ -1147,6 +1152,8 @@ function registerIpc() {
   ipcMain.handle('engine:stop', () =>
     sessionExclusive(async () => {
       logger.info('session stop requested')
+      cancelSessionRecovery()
+      sessionRecovery.reset()
       relayFailover.end()
       try {
         await stopRunningSession()
@@ -1471,11 +1478,52 @@ async function pollSessionStatus() {
       stopSessionKeepAlive()
       relayFailover.end()
       logger.error(`session lost (${lost}): ${error.message}`)
+      scheduleSessionRecovery(polled, error.message)
     })
   } finally {
     sessionPollInFlight = false
     refreshDesktopStatus()
   }
+}
+
+/**
+ * Starts a lost session again on the relay it was on, unless it keeps being
+ * lost. Start or Stop from the user replaces `state.session`, which is what
+ * cancels a restart still waiting.
+ */
+function scheduleSessionRecovery(lost, reason) {
+  cancelSessionRecovery()
+  const delay = sessionRecovery.nextDelay()
+  if (delay === null) {
+    logger.error('session lost again; it stays stopped until it is started')
+    return
+  }
+  const recovering = {
+    status: 'starting',
+    mode: lost.mode,
+    message: `The connection dropped (${reason}). Reconnecting…`,
+  }
+  state.session = recovering
+  logger.warn(`restarting the lost session in ${delay} ms`)
+  recoveryTimer = setTimeout(() => {
+    recoveryTimer = null
+    sessionExclusive(async () => {
+      if (state.session !== recovering) return
+      const relay = state.relays.find((item) => item.id === lost.relayId) ?? null
+      await startSession({ relay })
+      if (state.session.status === 'connected') {
+        logger.info('lost session restarted')
+      } else {
+        logger.error(`lost session did not restart: ${state.session.message}`)
+        scheduleSessionRecovery(lost, state.session.message)
+      }
+    }).catch((error) => logger.error(`lost session did not restart: ${error.message}`))
+  }, delay)
+}
+
+function cancelSessionRecovery() {
+  if (recoveryTimer) clearTimeout(recoveryTimer)
+  recoveryTimer = null
 }
 
 /**

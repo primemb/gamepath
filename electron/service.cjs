@@ -69,7 +69,10 @@ class ServiceBridge {
           if (message.id !== id && message.id !== 0) {
             return finish(new Error('Network service returned a mismatched response'))
           }
-          if (!message.ok) return finish(new Error(message.error || 'Network service request failed'))
+          if (!message.ok) {
+            const error = new Error(message.error || 'Network service request failed')
+            return finish(message.code ? Object.assign(error, { code: message.code }) : error)
+          }
           finish(null, message.result)
         } catch (error) {
           finish(new Error(`Invalid network service response: ${error.message}`))

@@ -9,6 +9,9 @@ const SERVICE_LEASE_MS = 60000
 /** Errors the service answered with, in a row, before a session is given up. */
 const MAX_ANSWERED_FAILURES = 3
 
+/** The service's error code for an engine that died on its own. */
+const ENGINE_EXITED = 'engine-exited'
+
 /**
  * Decides when a session whose status requests keep failing is really gone.
  *
@@ -45,6 +48,9 @@ class SessionLease {
   /** Records a failed status request. Returns whether to give the session up. */
   failed(error) {
     this.failures += 1
+    // The engine is dead and its capture with it; asking twice more only
+    // delays the restart.
+    if (error?.code === ENGINE_EXITED) return true
     if (error?.transient && error.code !== 'ECONNREFUSED') {
       return this.silentForMs() >= SERVICE_LEASE_MS
     }
@@ -61,4 +67,4 @@ class SessionLease {
   }
 }
 
-module.exports = { SessionLease, SERVICE_LEASE_MS, MAX_ANSWERED_FAILURES }
+module.exports = { SessionLease, SERVICE_LEASE_MS, MAX_ANSWERED_FAILURES, ENGINE_EXITED }

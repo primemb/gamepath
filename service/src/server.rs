@@ -1,6 +1,7 @@
 //! The service process: the Windows service wrapper, the loopback listener
 //! and the request dispatcher.
 
+use crate::engine_process::EXITED;
 use crate::l2tp::probe_l2tp_node;
 use crate::registry::{Registry, watch_lease};
 use crate::session::{
@@ -79,6 +80,9 @@ struct Response {
     result: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
+    /// A failure the client acts on rather than only reports.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    code: Option<&'static str>,
 }
 
 pub(crate) fn run() -> ServiceResult<()> {
@@ -361,6 +365,7 @@ fn handle_request(request: Request, expected_token: &str, registry: &Arc<Registr
             ok: true,
             result: Some(value),
             error: None,
+            code: None,
         },
         Err(error) => failure(request.id, error),
     }
@@ -371,6 +376,7 @@ fn failure(id: u64, error: String) -> Response {
         id,
         ok: false,
         result: None,
+        code: error.starts_with(EXITED).then_some("engine-exited"),
         error: Some(error),
     }
 }

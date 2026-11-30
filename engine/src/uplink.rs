@@ -154,72 +154,13 @@ impl UplinkVerdict {
 /// Sends one ICMP echo to `target`, returning whether a reply came back.
 ///
 /// Uses the IP Helper echo API rather than a raw socket: it needs no special
-/// privilege beyond what the engine already has, and it does not require
-/// parsing the reply, because the return value is the number of replies.
-#[cfg(windows)]
+/// privilege beyond what the engine already has.
 pub fn probe_once(
     target: std::net::Ipv4Addr,
     source: Option<std::net::Ipv4Addr>,
     timeout: Duration,
 ) -> bool {
-    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
-    use windows_sys::Win32::NetworkManagement::IpHelper::{
-        IcmpCloseHandle, IcmpCreateFile, IcmpSendEcho, IcmpSendEcho2Ex,
-    };
-
-    // Addresses go on the wire in network byte order, which on a little-endian
-    // host means the octets in the order they are written.
-    let destination = u32::from_le_bytes(target.octets());
-    let request = [0x61_u8; 32];
-    // Must hold one ICMP_ECHO_REPLY plus the echoed request. Generous, so the
-    // exact struct layout never has to be reproduced here.
-    let mut reply = [0_u8; 256];
-    let timeout = u32::try_from(timeout.as_millis()).unwrap_or(u32::MAX);
-    unsafe {
-        let handle = IcmpCreateFile();
-        if handle == INVALID_HANDLE_VALUE {
-            return false;
-        }
-        let replies = match source {
-            // Pinned to the physical adapter, so the probe leaves by it without
-            // a route of its own.
-            Some(source) => IcmpSendEcho2Ex(
-                handle,
-                0,
-                None,
-                std::ptr::null(),
-                u32::from_le_bytes(source.octets()),
-                destination,
-                request.as_ptr().cast(),
-                request.len() as u16,
-                std::ptr::null(),
-                reply.as_mut_ptr().cast(),
-                reply.len() as u32,
-                timeout,
-            ),
-            None => IcmpSendEcho(
-                handle,
-                destination,
-                request.as_ptr().cast(),
-                request.len() as u16,
-                std::ptr::null(),
-                reply.as_mut_ptr().cast(),
-                reply.len() as u32,
-                timeout,
-            ),
-        };
-        IcmpCloseHandle(handle);
-        replies > 0
-    }
-}
-
-#[cfg(not(windows))]
-pub fn probe_once(
-    _target: std::net::Ipv4Addr,
-    _source: Option<std::net::Ipv4Addr>,
-    _timeout: Duration,
-) -> bool {
-    false
+    crate::icmp_echo::send(target, source, 32, false, timeout).is_some_and(|reply| reply.is_some())
 }
 
 /// Runs the probe loop until `stop` is set.

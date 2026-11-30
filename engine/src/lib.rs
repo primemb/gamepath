@@ -19,6 +19,7 @@ pub mod dns_policy;
 pub mod fec;
 pub mod fragment_router;
 pub mod icmp;
+pub mod icmp_echo;
 pub mod ipv4_fragments;
 pub mod l2tp;
 pub mod log;
