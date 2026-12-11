@@ -1,5 +1,6 @@
 import type { Language } from './language'
 import { translatePersian } from './persian'
+import { translateChinese } from './chinese'
 
 type Source = { english: string; shown: string }
 const textSources = new WeakMap<Text, Source>()
@@ -10,7 +11,8 @@ let language: Language = 'en'
 function translated(value: string) {
   const normalized = value.replace(/\s+/g, ' ').trim()
   if (!normalized) return value
-  const match = translatePersian(normalized)
+  const match =
+    language === 'fa' ? translatePersian(normalized) : language === 'zh-CN' ? translateChinese(normalized) : normalized
   if (match === normalized || language === 'en') return value
   const leading = value.match(/^\s*/)?.[0] ?? ''
   const trailing = value.match(/\s*$/)?.[0] ?? ''
@@ -73,5 +75,5 @@ export function observeLanguage(root: HTMLElement, selected: Language) {
 }
 
 export function tr(value: string) {
-  return language === 'fa' ? translatePersian(value) : value
+  return language === 'fa' ? translatePersian(value) : language === 'zh-CN' ? translateChinese(value) : value
 }

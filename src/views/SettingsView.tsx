@@ -85,6 +85,15 @@ export function SettingsView({
           <button
             type="button"
             role="radio"
+            aria-checked={language === 'zh-CN'}
+            className={language === 'zh-CN' ? 'active' : ''}
+            onClick={() => onLanguageChange('zh-CN')}
+          >
+            简体中文
+          </button>
+          <button
+            type="button"
+            role="radio"
             aria-checked={language === 'fa'}
             className={language === 'fa' ? 'active' : ''}
             onClick={() => onLanguageChange('fa')}
