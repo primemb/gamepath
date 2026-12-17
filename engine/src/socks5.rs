@@ -78,7 +78,6 @@ pub struct Socks5UdpPath {
     next_control_poll: Instant,
     send_buffer: Vec<u8>,
     receive_buffer: Vec<u8>,
-    read_timeout: Option<Duration>,
 }
 
 impl Socks5UdpPath {
@@ -133,7 +132,6 @@ impl Socks5UdpPath {
             next_control_poll: Instant::now(),
             send_buffer: Vec::with_capacity(2048),
             receive_buffer: vec![0_u8; 65_535],
-            read_timeout: None,
         })
     }
 
@@ -181,15 +179,8 @@ impl Socks5UdpPath {
     /// timeout is only ever paid when the socket is genuinely empty.
     pub fn receive_frames(&mut self, timeout: Duration) -> Result<Vec<Vec<u8>>, String> {
         self.poll_control();
-        self.set_read_timeout(timeout)?;
-        let received = {
-            let Self {
-                udp,
-                receive_buffer,
-                ..
-            } = self;
-            udp.recv(receive_buffer)
-        };
+        let received =
+            crate::socket_wait::recv_within(&self.udp, &mut self.receive_buffer, timeout);
         match received {
             Ok(length) => Ok(
                 match udp_reply_payload(&self.receive_buffer[..length], self.relay) {
@@ -231,17 +222,6 @@ impl Socks5UdpPath {
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
             Err(_) => self.control_closed = true,
         }
-    }
-
-    fn set_read_timeout(&mut self, timeout: Duration) -> Result<(), String> {
-        let timeout = crate::transport::socket_read_timeout(timeout);
-        if self.read_timeout != Some(timeout) {
-            self.udp
-                .set_read_timeout(Some(timeout))
-                .map_err(|error| format!("could not set the SOCKS5 read timeout: {error}"))?;
-            self.read_timeout = Some(timeout);
-        }
-        Ok(())
     }
 }
 

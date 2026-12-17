@@ -15,7 +15,6 @@
 use crate::relay_path::{PathIdentity, RelayPath};
 #[cfg(windows)]
 use crate::transport::bind_to_interface;
-use crate::transport::socket_read_timeout;
 #[cfg(windows)]
 use std::net::IpAddr;
 use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
@@ -177,9 +176,6 @@ pub fn check(wanted: &str) -> Result<AdapterCheck, String> {
 #[cfg(windows)]
 fn stun_binding(adapter: &Adapter, server: SocketAddrV4) -> Option<(f64, Ipv4Addr)> {
     let socket: UdpSocket = pinned_socket(adapter, socket2::Type::DGRAM).ok()?.into();
-    socket
-        .set_read_timeout(Some(Duration::from_millis(1500)))
-        .ok()?;
     socket.connect(server).ok()?;
     let mut request = [0_u8; 20];
     request[1] = 1;
@@ -189,7 +185,9 @@ fn stun_binding(adapter: &Adapter, server: SocketAddrV4) -> Option<(f64, Ipv4Add
     for _ in 0..2 {
         let started = std::time::Instant::now();
         socket.send(&request).ok()?;
-        if let Ok(length) = socket.recv(&mut reply) {
+        if let Ok(length) =
+            crate::socket_wait::recv_within(&socket, &mut reply, Duration::from_millis(1500))
+        {
             let latency = started.elapsed().as_secs_f64() * 1000.0;
             return mapped_address(&reply[..length], &request[8..20])
                 .map(|public| (latency, public));
@@ -268,10 +266,7 @@ impl RelayPath for AdapterRelayPath {
     }
 
     fn receive_frames(&mut self, timeout: Duration) -> Result<Vec<Vec<u8>>, String> {
-        self.socket
-            .set_read_timeout(Some(socket_read_timeout(timeout)))
-            .map_err(|error| format!("could not configure the adapter socket: {error}"))?;
-        match self.socket.recv(&mut self.receive_buffer) {
+        match crate::socket_wait::recv_within(&self.socket, &mut self.receive_buffer, timeout) {
             Ok(length) => Ok(vec![self.receive_buffer[..length].to_vec()]),
             Err(error)
                 if matches!(

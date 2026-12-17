@@ -8,7 +8,7 @@
 use super::config::Protocol;
 use socket2::SockRef;
 use std::collections::VecDeque;
-use std::io::{self, Read as _};
+use std::io;
 use std::net::{Ipv4Addr, SocketAddr, TcpStream, UdpSocket};
 use std::time::{Duration, Instant};
 
@@ -232,9 +232,9 @@ impl Link {
         if outbound.is_empty() {
             return Ok(());
         }
-        // Non-blocking for the write only. Reads use a blocking call with
-        // SO_RCVTIMEO, so the socket is put back the way it was - including
-        // when the write itself fails.
+        // Non-blocking for the write only. Reads wait in `socket_wait` and then
+        // block, so the socket is put back the way it was - including when the
+        // write itself fails.
         stream
             .set_nonblocking(true)
             .map_err(|error| format!("could not prepare the OpenVPN link for writing: {error}"))?;
@@ -250,14 +250,10 @@ impl Link {
     /// `Ok(None)` means the wait expired with nothing to report, which is the
     /// normal state of an idle tunnel rather than a failure.
     pub fn receive(&mut self, timeout: Duration) -> Result<Option<Vec<u8>>, String> {
-        let timeout = crate::transport::socket_read_timeout(timeout);
         match self {
             Self::Udp(socket) => {
-                socket
-                    .set_read_timeout(Some(timeout))
-                    .map_err(|error| format!("could not set an OpenVPN read timeout: {error}"))?;
                 let mut buffer = vec![0_u8; MAX_PACKET];
-                match socket.recv(&mut buffer) {
+                match crate::socket_wait::recv_within(socket, &mut buffer, timeout) {
                     Ok(length) => {
                         buffer.truncate(length);
                         Ok(Some(buffer))
@@ -276,11 +272,8 @@ impl Link {
                 if let Some(packet) = take_framed(pending)? {
                     return Ok(Some(packet));
                 }
-                stream
-                    .set_read_timeout(Some(timeout))
-                    .map_err(|error| format!("could not set an OpenVPN read timeout: {error}"))?;
                 let mut chunk = [0_u8; 8192];
-                match stream.read(&mut chunk) {
+                match crate::socket_wait::read_within(stream, &mut chunk, timeout) {
                     Ok(0) => Err("the OpenVPN server closed the connection".into()),
                     Ok(length) => {
                         pending.extend_from_slice(&chunk[..length]);
@@ -396,7 +389,7 @@ fn waited(error: &io::Error) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write as _;
+    use std::io::{Read as _, Write as _};
     use std::net::TcpListener;
     use std::thread;
 

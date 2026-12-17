@@ -7,6 +7,12 @@ use std::io;
 use std::net::{Ipv4Addr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::time::{Duration, Instant};
 
+use crate::socket_wait::recv_within;
+
+/// Longest single wait in `transact`, so BoringTun's timers still run between
+/// reads while a handshake is retried.
+const TRANSACT_WAIT: Duration = Duration::from_millis(400);
+
 pub struct UserSpaceWireGuardPath {
     socket: UdpSocket,
     tunnel: Tunn,
@@ -15,7 +21,6 @@ pub struct UserSpaceWireGuardPath {
     identity_fingerprint: [u8; 32],
     handshake_started: Option<Instant>,
     handshake_latency_ms: Option<f64>,
-    read_timeout: Option<Duration>,
     network_buffer: Vec<u8>,
     tunnel_buffer: Vec<u8>,
 }
@@ -77,7 +82,6 @@ impl UserSpaceWireGuardPath {
             identity_fingerprint: Sha256::digest(private_key).into(),
             handshake_started: None,
             handshake_latency_ms: None,
-            read_timeout: None,
             network_buffer: vec![0_u8; 65_535],
             tunnel_buffer: vec![0_u8; 65_535],
         })
@@ -104,7 +108,6 @@ impl UserSpaceWireGuardPath {
     }
 
     pub fn transact(&mut self, inner_packet: &[u8], timeout: Duration) -> Result<Vec<u8>, String> {
-        self.set_read_timeout(Duration::from_millis(400))?;
         let first = action(
             self.tunnel
                 .encapsulate(inner_packet, &mut self.tunnel_buffer),
@@ -113,7 +116,7 @@ impl UserSpaceWireGuardPath {
         let deadline = Instant::now() + timeout;
         let started = Instant::now();
         while Instant::now() < deadline {
-            match self.socket.recv(&mut self.network_buffer) {
+            match recv_within(&self.socket, &mut self.network_buffer, TRANSACT_WAIT) {
                 Ok(length) => {
                     if self.handshake_latency_ms.is_none() {
                         self.handshake_latency_ms = Some(started.elapsed().as_secs_f64() * 1000.0);
@@ -175,9 +178,8 @@ impl UserSpaceWireGuardPath {
     }
 
     pub fn receive_inner(&mut self, timeout: Duration) -> Result<Vec<Vec<u8>>, String> {
-        self.set_read_timeout(timeout)?;
         let mut packets = Vec::new();
-        match self.socket.recv(&mut self.network_buffer) {
+        match recv_within(&self.socket, &mut self.network_buffer, timeout) {
             Ok(length) => {
                 // Anything at all coming back from the peer is the handshake
                 // response, so this doubles as proof the tunnel is alive.
@@ -216,17 +218,6 @@ impl UserSpaceWireGuardPath {
             packets.push(packet);
         }
         Ok(packets)
-    }
-
-    fn set_read_timeout(&mut self, timeout: Duration) -> Result<(), String> {
-        let timeout = crate::transport::socket_read_timeout(timeout);
-        if self.read_timeout != Some(timeout) {
-            self.socket
-                .set_read_timeout(Some(timeout))
-                .map_err(|error| error.to_string())?;
-            self.read_timeout = Some(timeout);
-        }
-        Ok(())
     }
 
     fn apply(&self, action: Action) -> Result<Option<Vec<u8>>, String> {

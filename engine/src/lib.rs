@@ -40,6 +40,7 @@ pub mod replay;
 pub mod role;
 pub mod rtt;
 pub mod scheduler;
+pub mod socket_wait;
 pub mod socks5;
 pub mod tcp_mss;
 pub mod thread_priority;

@@ -9,7 +9,7 @@
 
 use crate::relay_path::{PathIdentity, RelayPath, ReopenEffort};
 use crate::rtt::MIN_TIMEOUT;
-use crate::transport::{bind_to_interface, socket_read_timeout};
+use crate::transport::bind_to_interface;
 use std::net::{IpAddr, Ipv4Addr, SocketAddrV4, UdpSocket};
 use std::time::Duration;
 
@@ -318,10 +318,7 @@ impl RelayPath for L2tpRelayPath {
     }
 
     fn receive_frames(&mut self, timeout: Duration) -> Result<Vec<Vec<u8>>, String> {
-        self.socket
-            .set_read_timeout(Some(socket_read_timeout(timeout)))
-            .map_err(|error| format!("could not configure the L2TP relay socket: {error}"))?;
-        match self.socket.recv(&mut self.receive_buffer) {
+        match crate::socket_wait::recv_within(&self.socket, &mut self.receive_buffer, timeout) {
             Ok(length) => Ok(vec![self.receive_buffer[..length].to_vec()]),
             Err(error)
                 if matches!(

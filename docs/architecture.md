@@ -905,8 +905,8 @@ at the head is kept and the next pass continues from there: a `write_all`
 interrupted part-way would leave a truncated frame on a length-prefixed stream
 and desynchronise the reader permanently. The socket is switched to
 non-blocking only around the write and restored afterwards, including on
-failure, because reads rely on `SO_RCVTIMEO` and a non-blocking read would spin
-the session loop.
+failure, because reads wait in `socket_wait` and then block on data already
+queued (see _Worker timing_); a non-blocking read would spin the session loop.
 
 Shedding distinguishes two kinds of traffic, which is why `Link::send` takes an
 `Urgency`:
@@ -1217,6 +1217,19 @@ timeout, so an outbound game packet could sit for most of a frame. A session
 therefore raises the timer resolution to 1 ms for as long as it runs, which
 brings the same measurement to 1.35 ms mean and 2.8 ms worst case, and releases
 it when the session stops. Session status reports whether the raise was granted.
+
+The wait is `WSAPoll` followed by a read, never a blocking read bounded by
+`SO_RCVTIMEO` (`engine/src/socket_wait.rs`). When that timeout expires just as a
+datagram arrives, mswsock's `WSPRecv` cancels, finds the receive still pending,
+and returns `WSA_IO_PENDING` with the request's `IO_STATUS_BLOCK` in its own
+finished stack frame; the late completion then writes a zero status and the
+byte count into whatever the thread has put there since. At thousands of waits a
+second this crashed the game engine with an access violation roughly once a
+day, a crash dump catching `recv` failing with 997 mid-error-message. `WSAPoll`
+hands its timeout to AFD and waits for the poll to finish, so nothing is left in
+flight. It is also steadier: over 2,000 1 ms waits with the timer raised it
+measured 1.25 ms mean, 2.06 ms p99 and 2.9 ms worst, against 1.37 ms, 3.84 ms
+and 22.65 ms for `SO_RCVTIMEO` on the same machine.
 
 A path also returns at most one datagram per read for the same reason: reading
 on would mean waiting out the timeout again for a datagram that usually is not
