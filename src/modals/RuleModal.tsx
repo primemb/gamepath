@@ -54,9 +54,7 @@ export function RuleModal({
             <X size={18} aria-hidden="true" />
           </button>
         </div>
-        <p className="modal-intro">
-          Only matching traffic will use GamePath. Everything else stays on your normal connection.
-        </p>
+        <p className="modal-intro">Manage automatic ICMP routing in Settings.</p>
         <div className="kind-grid">
           {kinds.map((item) => {
             const Icon = item.icon

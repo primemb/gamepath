@@ -12,12 +12,14 @@
 //! Only the VPN uses this. Game traffic is UDP that has to reach its server
 //! as sent, with its timing intact, which re-originating it would not keep.
 
+mod echo;
 mod exit;
 mod handshake;
 mod packet;
 mod probe;
 mod stack;
 
+pub use echo::is_exit_echo;
 pub use exit::is_exit_socket;
 
 use crate::relay_path::{KIND_ADAPTER, KIND_SOCKS5};
@@ -224,12 +226,20 @@ impl ForwardingStack {
     }
 
     pub fn send_packet(&mut self, packet: &[u8]) -> Result<(), String> {
+        self.enqueue(stack::Input::Packet(packet.to_vec()))
+    }
+
+    pub(crate) fn send_probe(&mut self, packet: &[u8]) -> Result<(), String> {
+        self.enqueue(stack::Input::HealthProbe(packet.to_vec()))
+    }
+
+    fn enqueue(&mut self, input: stack::Input) -> Result<(), String> {
         let mut inbox = self.shared.inbox.lock().unwrap();
         if inbox.len() >= QUEUE_LIMIT {
             return Err("the forwarding stack is not keeping up".into());
         }
         let was_empty = inbox.is_empty();
-        inbox.push_back(packet.to_vec());
+        inbox.push_back(input);
         drop(inbox);
         // The loop drains everything once woken, so only the first packet of
         // a burst has to wake it.

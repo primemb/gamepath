@@ -18,8 +18,8 @@
 use super::exit::{Claim, Exit};
 use super::handshake::{Command, Handshake, Step};
 use super::packet::{
-    PROTOCOL_TCP, PROTOCOL_UDP, build_echo_reply, build_tcp_reset, build_udp, is_echo_request,
-    parse_ipv4, parse_tcp, parse_udp,
+    PROTOCOL_ICMP, PROTOCOL_TCP, PROTOCOL_UDP, build_echo_reply, build_tcp_reset, build_udp,
+    is_echo_request, parse_ipv4, parse_tcp, parse_udp,
 };
 use super::probe::DnsProbe;
 use crate::{log_info, log_warn};
@@ -93,9 +93,15 @@ pub(crate) struct Counters {
     pub(crate) turns: AtomicU64,
 }
 
+// Only the worker's own checks can be answered by a successful DNS probe.
+pub(crate) enum Input {
+    Packet(Vec<u8>),
+    HealthProbe(Vec<u8>),
+}
+
 /// What the capture side and the loop share.
 pub(crate) struct Shared {
-    pub(crate) inbox: Mutex<VecDeque<Vec<u8>>>,
+    pub(crate) inbox: Mutex<VecDeque<Input>>,
     pub(crate) waker: Waker,
     pub(crate) stop: AtomicBool,
     pub(crate) counters: Counters,
@@ -566,7 +572,10 @@ impl Stack {
             }
             let packets = std::mem::take(&mut *self.shared.inbox.lock().unwrap());
             for packet in packets {
-                self.on_app_packet(packet);
+                match packet {
+                    Input::Packet(packet) => self.on_app_packet(packet),
+                    Input::HealthProbe(packet) => self.probe(packet),
+                }
             }
             self.turn();
         }
@@ -642,7 +651,7 @@ impl Stack {
             }
             // A SOCKS5 relay carries whole datagrams only (RFC 1928 lets it
             // refuse fragments), so a datagram Windows split is rebuilt here.
-            PROTOCOL_UDP if ip.fragmented => {
+            PROTOCOL_UDP | PROTOCOL_ICMP if ip.fragmented => {
                 if let Some(datagram) = self.fragments.push(&packet, Instant::now()) {
                     self.on_app_packet(datagram);
                 }
@@ -659,8 +668,18 @@ impl Stack {
                     self.send_udp(udp.source_port, destination, payload);
                 }
             }
-            _ if is_echo_request(&ip) && ip.destination == self.config.probe_target => {
-                self.probe(packet);
+            _ if is_echo_request(&ip) => {
+                if let Exit::Adapter(adapter) = &self.config.exit {
+                    if super::echo::forward(
+                        adapter.adapter().address,
+                        packet,
+                        self.outbound.clone(),
+                        Arc::clone(&self.shared),
+                    ) {
+                        return;
+                    }
+                }
+                self.shared.counters.dropped.fetch_add(1, Ordering::Relaxed);
             }
             _ => {
                 self.shared.counters.dropped.fetch_add(1, Ordering::Relaxed);

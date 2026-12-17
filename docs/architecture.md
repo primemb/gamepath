@@ -46,6 +46,16 @@ cleanup.
 
 Replacing the `all-outbound` scope properly means a signed WFP callout using ALE process classification and network-layer redirection, which can drop in behind the same policy compiler without changing the GUI or the relay protocol.
 
+### Shared IPv4 pings
+
+Windows [IP Helper echoes](https://learn.microsoft.com/en-us/windows/win32/api/icmpapi/nf-icmpapi-icmpsendecho2) have no TCP or UDP socket to match against an executable. A game can ping an entire gateway list before it has opened any game connections. The split filter therefore admits echo requests even for a plan containing only IP ranges. The classifier selects public type 8, code 0 requests. Later fragments follow the capture-wide verdict. ICMP errors still follow the quoted flow.
+
+The shared automatic ICMP setting defaults on. Both slots receive it at startup and on lease renewal. An atomic flag changes the verdict for new echoes without reopening capture handles. With the setting off, the existing target lookup decides. The service and engine retain the preference across rule and bypass updates.
+
+The [WinDivert handle priority](https://www.reqrypt.org/windivert-doc.html#divert_open) gives Game first choice. A selected ping that cannot be sent expires on that path, so the VPN or ISP cannot answer for a failed game route. The engine tags physical probes in their existing payload space to keep uplink and MTU measurements independent of both tunnels. Direct health checks also match their payload because Windows may reuse the same echo identifier across independent senders.
+
+Adapter exits use [IcmpSendEcho2Ex](https://learn.microsoft.com/en-us/windows/win32/api/icmpapi/nf-icmpapi-icmpsendecho2ex) with the adapter source, up to 32 concurrent requests. The exit claims the source and destination during the call to avoid recapture. Only a successful reply returns the original identifier and sequence to Windows. SOCKS5 has no echo transport. Its DNS health checks use a separate queue message so an application ping cannot get a DNS-based latency reading.
+
 ## All-traffic mode
 
 All IPv4 traffic is routed into the signed Wintun adapter. This avoids process correlation overhead when every connection has the same policy. Relay endpoint routes and local-network bypass routes are installed before the default route changes.

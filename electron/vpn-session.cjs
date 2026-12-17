@@ -53,6 +53,7 @@ class VpnSessionController {
     service,
     logger,
     buildRequest,
+    automaticIcmp = () => true,
     pauseReason = () => null,
     usage = null,
     onChange = () => {},
@@ -64,6 +65,7 @@ class VpnSessionController {
     this.logger = logger
     this.log = logger.scope('vpn')
     this.buildRequest = buildRequest
+    this.automaticIcmp = automaticIcmp
     this.pauseReason = pauseReason
     this.usage = usage
     this.onChange = onChange
@@ -352,7 +354,7 @@ class VpnSessionController {
     this.pollInFlight = true
     const polled = this.session
     try {
-      const runtime = await this.service.request('session-status', { slot: 'vpn' })
+      const runtime = await this.service.request('session-status', { slot: 'vpn', automaticIcmp: this.automaticIcmp() })
       // Stopped or replaced while the request was out: the answer is about a
       // session that is gone, and applying it would bring it back to life.
       if (!this.isCurrent(polled)) return

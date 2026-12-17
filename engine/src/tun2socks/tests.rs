@@ -279,7 +279,7 @@ fn tcp_socket() -> tcp::Socket<'static> {
 #[test]
 fn forwarded_payload_proves_activity_even_when_dns_probes_fail() {
     let mut app = App::new(spawn_proxy_with_probe_answer(true, false, Some(2)));
-    app.stack.send_packet(&health_probe_packet()).unwrap();
+    app.stack.send_probe(&health_probe_packet()).unwrap();
     let mut socket = tcp_socket();
     socket
         .connect(app.iface.context(), (IpAddress::Ipv4(TARGET), 80), 40_000)
@@ -609,9 +609,30 @@ fn health_probe_packet() -> Vec<u8> {
 }
 
 #[test]
-fn the_session_health_probe_is_answered_only_through_the_proxy() {
+fn user_ping_to_the_benchmark_cannot_get_a_socks_dns_reply() {
     let mut app = App::new(spawn_proxy(true));
     app.stack.send_packet(&health_probe_packet()).unwrap();
+    assert!(app.until(|app| app.stack.shared.counters.dropped.load(Ordering::Relaxed) == 1));
+    assert!(app.other.is_empty());
+}
+
+#[test]
+fn adapter_echo_waits_for_a_real_reply_and_restores_the_original_id() {
+    let mut stack = ForwardingStack::on_adapter(loopback_adapter(), RESOLVER);
+    let request = crate::icmp::icmp_echo_packet(CLIENT_ADDRESS, Ipv4Addr::LOCALHOST, 93, 53, false);
+    stack.send_packet(&request).unwrap();
+    let packets = stack.receive_packets(Duration::from_secs(2)).unwrap();
+    assert_eq!(packets.len(), 1);
+    assert_eq!(
+        crate::icmp::icmp_reply_sequence(&packets[0], Ipv4Addr::LOCALHOST, CLIENT_ADDRESS, 93),
+        Some(53)
+    );
+}
+
+#[test]
+fn the_session_health_probe_is_answered_only_through_the_proxy() {
+    let mut app = App::new(spawn_proxy(true));
+    app.stack.send_probe(&health_probe_packet()).unwrap();
     assert!(app.until(|app| {
         app.other.iter().any(|packet| {
             let ip = parse_ipv4(packet).unwrap();
@@ -628,7 +649,7 @@ fn the_session_health_probe_is_answered_only_through_the_proxy() {
 fn accepting_socks_connect_without_answering_dns_does_not_answer_a_health_probe() {
     for rcode in [None, Some(2), Some(5)] {
         let mut app = App::new(spawn_proxy_with_probe_answer(true, false, rcode));
-        app.stack.send_packet(&health_probe_packet()).unwrap();
+        app.stack.send_probe(&health_probe_packet()).unwrap();
         let deadline = Instant::now() + Duration::from_millis(500);
         while Instant::now() < deadline {
             app.step();
@@ -644,7 +665,7 @@ fn accepting_socks_connect_without_answering_dns_does_not_answer_a_health_probe(
 #[test]
 fn a_valid_negative_dns_response_answers_the_health_probe() {
     let mut app = App::new(spawn_proxy_with_probe_answer(true, true, Some(3)));
-    app.stack.send_packet(&health_probe_packet()).unwrap();
+    app.stack.send_probe(&health_probe_packet()).unwrap();
     assert!(app.until(|app| {
         app.other.iter().any(|packet| {
             let ip = parse_ipv4(packet).unwrap();

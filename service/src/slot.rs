@@ -75,6 +75,7 @@ pub(crate) struct SessionSlot {
     /// Remembered so a live rule edit reapplies the session's DNS choice
     /// rather than silently reverting it to the default.
     pub(crate) remote_dns: bool,
+    pub(crate) automatic_icmp: bool,
     /// The optimistic DNS cache, kept for live rule edits like `remote_dns`.
     pub(crate) dns_cache: bool,
     pub(crate) kill_switch: bool,
@@ -116,6 +117,7 @@ impl SessionSlot {
             route_count: 0,
             traffic_mode: String::new(),
             remote_dns: false,
+            automatic_icmp: true,
             dns_cache: true,
             kill_switch: false,
             own_hostnames: Vec::new(),

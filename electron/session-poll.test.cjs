@@ -48,6 +48,37 @@ function deferred() {
   return { promise, resolve, reject }
 }
 
+test('Game renewals follow the saved ICMP switch and keep the last value on a failed save', async () => {
+  const changes = []
+  const f = fixture(async (command, payload) => {
+    changes.push([command, payload.automaticIcmp])
+    return { state: 'connected' }
+  })
+  const channel = 'traffic:set-automatic-icmp'
+  const handler = main.indexOf(`ipcMain.handle('${channel}'`)
+  let toggle
+  let saved
+  f.context.ipcMain = { handle: (_, callback) => (toggle = callback) }
+  f.context.saveState = () => (saved = JSON.stringify(f.context.state))
+  f.context.publicState = () => structuredClone(f.context.state)
+  vm.runInContext(main.slice(handler, main.indexOf('\n  ipcMain.handle(', handler)), f.context)
+  await f.poll()
+  assert.equal(toggle(null, false).automaticIcmp, false)
+  f.context.state = JSON.parse(saved)
+  await f.poll()
+  assert.equal(toggle(null, true).automaticIcmp, true)
+  f.context.saveState = () => {
+    throw new Error('disk full')
+  }
+  assert.throws(() => toggle(null, false), /disk full/)
+  await f.poll()
+  assert.deepEqual(changes, [
+    ['session-status', true],
+    ['session-status', false],
+    ['session-status', true],
+  ])
+})
+
 test('a status reply for a replaced session does not change metrics or failover', async () => {
   const reply = deferred()
   const f = fixture(() => reply.promise)

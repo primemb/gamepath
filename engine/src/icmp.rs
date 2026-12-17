@@ -4,6 +4,8 @@
 //! request *through* the tunnel, which means building the IPv4 and ICMP
 //! headers here rather than opening a raw socket the OS would route itself.
 
+const PROBE_DATA: &[u8] = b"gamepath-data-plane";
+
 pub fn icmp_echo_packet(
     source: std::net::Ipv4Addr,
     destination: std::net::Ipv4Addr,
@@ -11,7 +13,7 @@ pub fn icmp_echo_packet(
     sequence: u16,
     reply: bool,
 ) -> Vec<u8> {
-    let payload = b"gamepath-data-plane";
+    let payload = PROBE_DATA;
     let total_length = 20 + 8 + payload.len();
     let mut packet = vec![0_u8; total_length];
     packet[0] = 0x45;
@@ -57,6 +59,7 @@ pub fn icmp_reply_sequence(
     (echo[0] == 0
         && echo[1] == 0
         && u16::from_be_bytes([echo[4], echo[5]]) == identifier
+        && &echo[8..] == PROBE_DATA
         && internet_checksum(echo) == 0)
         .then(|| u16::from_be_bytes([echo[6], echo[7]]))
 }
@@ -186,6 +189,18 @@ mod tests {
             icmp_reply_sequence(&packet, source, destination, 42),
             Some(1)
         );
+    }
+
+    #[test]
+    fn a_user_ping_with_the_same_id_is_not_a_health_probe() {
+        let source = crate::BENCHMARK_TARGET;
+        let destination = "10.203.0.2".parse().unwrap();
+        let mut reply = icmp_echo_packet(source, destination, 1, 42, true);
+        reply[28] ^= 1;
+        reply[22..24].fill(0);
+        let checksum = internet_checksum(&reply[20..]);
+        reply[22..24].copy_from_slice(&checksum.to_be_bytes());
+        assert_eq!(icmp_reply_sequence(&reply, source, destination, 1), None);
     }
 
     #[test]

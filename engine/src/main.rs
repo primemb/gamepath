@@ -201,7 +201,12 @@ fn handle_request(
         "set-foreign-bypass" => capture.set_foreign_bypass(request.payload, Arc::clone(sessions)),
         "set-direct" => capture.set_direct(request.payload, Arc::clone(sessions)),
         "set-other-session-active" => Ok(capture.set_other_session_active(&request.payload)),
-        "packet-capture-status" => Ok(capture.status()),
+        "packet-capture-status" => {
+            if let Some(enabled) = request.payload["automaticIcmp"].as_bool() {
+                capture.set_automatic_icmp(enabled);
+            }
+            Ok(capture.status())
+        }
         "stop-packet-capture" => Ok(capture.stop()),
         "start-socks-server" => proxy.start(request.payload, sessions),
         "socks-server-status" => Ok(proxy.status()),

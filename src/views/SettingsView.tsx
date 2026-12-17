@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Activity, ArrowLeftRight, Link2, MessageCircle, Network, Server, ShieldCheck, Zap } from 'lucide-react'
+import { Activity, ArrowLeftRight, Link2, MessageCircle, Network, Radar, Server, ShieldCheck, Zap } from 'lucide-react'
 import { api } from '../api'
 import { OptimisticDnsCard } from '../components/OptimisticDnsCard'
 import { Toggle } from '../components/Toggle'
@@ -177,6 +177,26 @@ export function SettingsView({
       </div>
 
       <OptimisticDnsCard state={state} onChange={setOptimisticDns} />
+
+      <div className="settings-card">
+        <div>
+          <span className="setting-icon">
+            <Radar size={18} />
+          </span>
+          <div>
+            <strong>Automatic ICMP routing</strong>
+            <p>
+              In split mode, public IPv4 pings from all apps use Game first, then VPN if Game is off. Turn this off to
+              use normal routing and explicit targets.
+            </p>
+          </div>
+        </div>
+        <Toggle
+          checked={state.automaticIcmp !== false}
+          onChange={(enabled) => guard(async () => setState(await api.setAutomaticIcmp(enabled)))}
+          label="Automatic ICMP routing"
+        />
+      </div>
 
       <div className="settings-card">
         <div>

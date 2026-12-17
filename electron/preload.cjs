@@ -36,6 +36,7 @@ contextBridge.exposeInMainWorld('gamepath', {
   removeRuleGroup: (id) => ipcRenderer.invoke('rule-group:remove', id),
   setTrafficMode: (mode) => ipcRenderer.invoke('traffic:set-mode', mode),
   setRemoteDns: (enabled) => ipcRenderer.invoke('traffic:set-remote-dns', enabled),
+  setAutomaticIcmp: (enabled) => ipcRenderer.invoke('traffic:set-automatic-icmp', enabled),
   setOptimisticDns: (enabled) => ipcRenderer.invoke('dns:set-optimistic', enabled),
   setStartWithWindows: (enabled) => ipcRenderer.invoke('app:set-start-with-windows', enabled),
   configureRelayFailover: (input) => ipcRenderer.invoke('relay-failover:configure', input),

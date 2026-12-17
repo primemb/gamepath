@@ -120,6 +120,14 @@ All-traffic mode captures and reinjects IPv4 through Wintun. IPv6 is not carried
 
 Split mode compiles IP and CIDR targets straight into the WinDivert kernel filter, so unrelated traffic never leaves the kernel. Executable, folder and hostname targets cannot be expressed in a filter that is fixed when the handle opens, so those plans admit all outbound IPv4 and classify in user space, reinjecting what was not selected — a compatibility backend with a measurable cost, reported as `captureScope` in capture diagnostics. Exact hostnames resolve in the background after capture is ready; a copy-only DNS observer learns later addresses and wildcard subdomains. Capture replacement preserves learned addresses for unchanged hostname rules, so starting or stopping the game beside the VPN does not wait for DNS resolution.
 
+### Gateway pings
+
+By default, GamePath routes public IPv4 pings from all apps through the Game session first. If only VPN is connected, it handles the pings. With both off, Windows routes them normally. Games can measure gateway latency before opening a game connection, without a list of gateway IPs. Split mode keeps LAN pings and GamePath's own uplink and MTU checks on their original paths.
+
+Turn off **Settings > Automatic ICMP routing** to let normal routing and explicit IP or hostname rules handle pings in split mode. This affects both sessions within a few seconds without reconnecting. All-traffic mode is unchanged.
+
+Relay, WireGuard and OpenVPN carry ICMP packets. A VPN app adapter sends a real echo from its own address. Direct SOCKS5 cannot carry ICMP, so unanswered pings time out. Native L2TP/IPsec uses Windows routes, so split mode covers its configured destinations only. VPN direct-list exceptions still apply.
+
 ### Name resolution
 
 Both modes send DNS through the tunnel. This is not only about privacy: where DNS answers are filtered by name, a game resolves its own servers to a dead address while the tunnel beside it is perfectly healthy, which looks like the tunnel failing and is not.

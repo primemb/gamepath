@@ -73,6 +73,7 @@ const defaultState = () => ({
   // Repeated lookups answered at once and refreshed through the tunnel. Shared
   // by the game and the VPN; each session reads it when it connects.
   optimisticDns: true,
+  automaticIcmp: true,
   connectionMode: 'relay',
   routingStrategy: 'smart',
   lanProxy: defaultLanProxy(),
@@ -896,6 +897,18 @@ function registerIpc() {
     return publicState()
   })
 
+  ipcMain.handle('traffic:set-automatic-icmp', (_event, enabled) => {
+    const previous = state.automaticIcmp
+    state.automaticIcmp = Boolean(enabled)
+    try {
+      saveState()
+    } catch (error) {
+      state.automaticIcmp = previous
+      throw error
+    }
+    return publicState()
+  })
+
   ipcMain.handle('dns:set-optimistic', (_event, enabled) => {
     state.optimisticDns = Boolean(enabled)
     logger.info(`optimistic DNS ${state.optimisticDns ? 'on' : 'off'}`)
@@ -1354,6 +1367,7 @@ async function startSession({ relay: relayOverride = null, movedFrom = null, wat
           trafficMode: state.trafficMode,
           remoteDns: state.remoteDns !== false,
           dnsCache: state.optimisticDns !== false,
+          automaticIcmp: state.automaticIcmp !== false,
           ownHostnames: ownHostnames(state),
           rules,
           lanProxy: lanProxyPayload(),
@@ -1437,7 +1451,7 @@ async function pollSessionStatus() {
   const polled = state.session
   const isCurrent = () => state.session === polled && polled.status === 'connected'
   try {
-    const runtime = await serviceBridge.request('session-status')
+    const runtime = await serviceBridge.request('session-status', { automaticIcmp: state.automaticIcmp !== false })
     if (!isCurrent()) return
     updateSessionMetrics(runtime)
     recordUsage(runtime)

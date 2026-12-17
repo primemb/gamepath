@@ -7,7 +7,7 @@ use gamepath_engine::fragment_router::{
     Action as FragmentAction, FragmentRouter, Route as FragmentRoute, Ticket as FragmentTicket,
 };
 use gamepath_engine::mtu::EffectiveMtu;
-use gamepath_engine::policy::{InterceptionPlan, RuleSpec, compile};
+use gamepath_engine::policy::{InterceptionPlan, RuleSpec, compile_capture as compile};
 use gamepath_engine::role::Role;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -24,6 +24,8 @@ use windows_sys::Win32::NetworkManagement::IpHelper::TCP_TABLE_OWNER_PID_ALL;
 use windows_sys::Win32::System::Threading::{
     OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
+
+mod echo;
 
 type OpenFn = unsafe extern "C" fn(*const c_char, u32, i16, u64) -> isize;
 type RecvFn = unsafe extern "C" fn(isize, *mut c_void, u32, *mut u32, *mut Address) -> i32;
@@ -705,6 +707,7 @@ struct Registry {
     bypass: String,
     /// Drop rule-selected traffic on failure. Remote DNS always fails closed independently.
     kill_switch: bool,
+    automatic_icmp: AtomicBool,
     /// See `SplitOptions::relay_reassembles`.
     relay_reassembles: bool,
     dns_cache: Option<Arc<DnsCache>>,
@@ -918,6 +921,7 @@ fn is_proxy_upstream(
 /// Session choices a split capture is started with, beyond its rules.
 pub struct SplitOptions {
     pub kill_switch: bool,
+    pub automatic_icmp: bool,
     pub remote_dns: bool,
     pub own_apps_only: bool,
     pub yield_foreign_lookups: bool,
@@ -1045,7 +1049,11 @@ fn capture_scope(plan: &InterceptionPlan, destinations: &[(u32, u32)]) -> Captur
         return broad("hostname rules resolve to addresses while the session runs");
     }
     if destinations.is_empty() {
-        return broad("no destination rules to narrow the filter with");
+        return CaptureScope {
+            clause: format!("({DNS_CLAUSE} or {} or fragment)", echo::CLAUSE),
+            broad: false,
+            reason: "only shared DNS and public pings remain",
+        };
     }
     if destinations.len() > MAX_FILTER_RANGES {
         return broad("too many destination ranges for a kernel filter");
@@ -1067,7 +1075,10 @@ fn capture_scope(plan: &InterceptionPlan, destinations: &[(u32, u32)]) -> Captur
         // Name resolution is added to every narrow filter, because the
         // classifier behind it selects DNS whoever asked for it and a packet
         // the kernel never hands up cannot be selected at all.
-        clause: format!("(({clause}) or {DNS_CLAUSE} or fragment)"),
+        clause: format!(
+            "(({clause}) or {DNS_CLAUSE} or {} or fragment)",
+            echo::CLAUSE
+        ),
         broad: false,
         reason: "destination rules are matched in the kernel",
     }
@@ -1087,6 +1098,7 @@ impl SplitPacketCapture {
     ) -> Result<Self, String> {
         let SplitOptions {
             kill_switch,
+            automatic_icmp,
             remote_dns,
             own_apps_only,
             yield_foreign_lookups,
@@ -1158,6 +1170,7 @@ impl SplitPacketCapture {
             dll: dll_path()?,
             bypass: bypass_clause(bypass_ips),
             kill_switch,
+            automatic_icmp: AtomicBool::new(automatic_icmp),
             relay_reassembles,
             dns_cache,
             held_packets: AtomicU64::new(0),
@@ -1421,6 +1434,12 @@ impl SplitPacketCapture {
         })
     }
 
+    pub fn set_automatic_icmp(&self, enabled: bool) {
+        self.registry
+            .automatic_icmp
+            .store(enabled, Ordering::Relaxed);
+    }
+
     /// Remote DNS stays assigned to this tunnel even while its paths are down.
     pub fn set_redirect_dns(&self, redirect: bool, own_apps_only: bool) {
         self.registry
@@ -1546,6 +1565,7 @@ impl SplitPacketCapture {
             "relayedPackets": self.registry.relayed_packets.load(Ordering::Relaxed),
             "bypassedPackets": self.registry.bypassed_packets.load(Ordering::Relaxed),
             "killSwitch": self.registry.kill_switch,
+            "automaticIcmp": self.registry.automatic_icmp.load(Ordering::Relaxed),
             "heldPackets": self.registry.held_packets.load(Ordering::Relaxed),
             "handledConnections": handled_connections,
             "appUsage": app_usage,
@@ -1867,6 +1887,22 @@ fn run_selected_capture(
             ),
             None => (false, None, None, 0),
         };
+        // Windows IP Helper echoes have no owning TCP/UDP socket. The Game
+        // handle sees them first. Only packets it reinjects reach the VPN.
+        let echo = if fields.protocol == 1 {
+            echo::classify(
+                packet,
+                fields.destination,
+                registry.automatic_icmp.load(Ordering::Relaxed),
+            )
+        } else {
+            echo::Echo::Other
+        };
+        match echo {
+            echo::Echo::Public => selected = true,
+            echo::Echo::Internal => selected = false,
+            echo::Echo::Other => {}
+        }
         // Name resolution is never direct: remote DNS fails closed, and the
         // list only learns its names from answers that come back.
         let direct = !(matches!(fields.protocol, 6 | 17) && fields.destination_port == 53)
@@ -2203,7 +2239,7 @@ fn run_selected_capture(
                 Cached::Missed => {}
             }
         }
-        let hold_on_failure = registry.kill_switch || remote_dns;
+        let hold_on_failure = registry.kill_switch || remote_dns || echo == echo::Echo::Public;
         let carried = route_selected_packet(
             &handle,
             &mut sender,
@@ -3956,6 +3992,9 @@ fn destination_label(registry: &Registry, address: Ipv4Addr) -> Option<Arc<str>>
 /// See [`gamepath_engine::tun2socks::is_exit_socket`].
 #[cfg(feature = "socks-server")]
 fn is_exit_socket(fields: Ipv4Fields) -> bool {
+    if fields.protocol == 1 {
+        return gamepath_engine::tun2socks::is_exit_echo(fields.source, fields.destination);
+    }
     matches!(fields.protocol, 6 | 17)
         && gamepath_engine::tun2socks::is_exit_socket(
             fields.protocol,
@@ -4830,6 +4869,15 @@ mod tests {
     }
 
     #[test]
+    fn shared_capture_keeps_echoes_without_selecting_every_connection() {
+        let scope = capture_scope(&plan_for(&[]), &[]);
+        assert!(!scope.broad);
+        assert!(scope.clause.contains(echo::CLAUSE));
+        assert!(scope.clause.contains(DNS_CLAUSE));
+        assert!(scope.clause.contains("fragment"));
+    }
+
+    #[test]
     fn destination_only_rules_are_matched_in_the_kernel() {
         let plan = plan_for(&[("ip", "203.0.113.0/24"), ("ip", "198.51.100.7/32")]);
         let table = SelectorTable::build(
@@ -4849,6 +4897,7 @@ mod tests {
         assert!(scope.clause.contains("ip.DstAddr >= 203.0.113.0"));
         assert!(scope.clause.contains("ip.DstAddr <= 203.0.113.255"));
         assert!(scope.clause.contains("ip.DstAddr == 198.51.100.7"));
+        assert!(scope.clause.contains(echo::CLAUSE));
         // A narrow filter still has to hand up name lookups, or the classifier
         // behind it never gets the chance to select them.
         assert!(

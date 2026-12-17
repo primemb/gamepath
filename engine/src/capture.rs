@@ -9,7 +9,7 @@ use crate::ipc::PacketCaptureRequest;
 use crate::netutil::ipv6_exposure;
 use crate::session::{DataReceiver, SenderCache, WireGuardSessionManager};
 use gamepath_engine::dns_cache::{self, Delivery, DnsCache, Outcome};
-use gamepath_engine::policy::compile as compile_policy;
+use gamepath_engine::policy::compile_capture as compile_policy;
 use gamepath_engine::{log_info, log_warn};
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -325,6 +325,7 @@ impl PacketCaptureManager {
                 crate::split_capture::SplitOptions {
                     kill_switch: input.kill_switch,
                     remote_dns: input.remote_dns,
+                    automatic_icmp: input.automatic_icmp,
                     own_apps_only,
                     yield_foreign_lookups: yields_foreign_lookups(
                         input.other_session_active && input.other_session_app_dns,
@@ -750,8 +751,16 @@ impl PacketCaptureManager {
         json!({ "state": "idle" })
     }
 
-    /// How the split capture redirects lookups: `None` not at all, else
-    /// whether only its own apps' lookups.
+    pub(crate) fn set_automatic_icmp(&mut self, enabled: bool) {
+        if let Some(request) = self.last_request.as_mut() {
+            request["automaticIcmp"] = json!(enabled);
+        }
+        #[cfg(windows)]
+        if let Some(split) = &self.active_split {
+            split.set_automatic_icmp(enabled);
+        }
+    }
+
     /// The other session started or stopped. Only the game acts on it, by
     /// leaving other applications' own name lookups to the VPN; the capture
     /// is not reopened, so the game's traffic is never interrupted for it.

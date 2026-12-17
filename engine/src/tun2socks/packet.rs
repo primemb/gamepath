@@ -163,7 +163,7 @@ pub(crate) fn build_tcp_reset(from: SocketAddrV4, to: SocketAddrV4, acknowledges
 
 /// Whether `packet` is an ICMP echo request.
 pub(crate) fn is_echo_request(packet: &Ipv4<'_>) -> bool {
-    packet.protocol == PROTOCOL_ICMP && packet.payload.len() >= 8 && packet.payload[0] == 8
+    packet.protocol == PROTOCOL_ICMP && packet.payload.len() >= 8 && packet.payload[..2] == [8, 0]
 }
 
 /// The echo reply `request` asks for: same identifier, sequence and data.

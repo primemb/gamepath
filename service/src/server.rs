@@ -355,7 +355,9 @@ fn handle_request(request: Request, expected_token: &str, registry: &Arc<Registr
         "update-session-rules" => update_session_rules(request.payload, slot, registry),
         "update-session-direct" => update_session_direct(request.payload, slot, registry),
         "update-lan-proxy" => update_lan_proxy(request.payload, slot, registry),
-        "session-status" => session_status(slot, registry),
+        "session-status" => {
+            session_status(slot, registry, request.payload["automaticIcmp"].as_bool())
+        }
         "stop-session" => Ok(stop_session(slot, registry, None)),
         _ => Err(format!("unknown service command: {}", request.command)),
     };

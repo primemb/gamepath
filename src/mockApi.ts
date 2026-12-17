@@ -103,6 +103,7 @@ let state: AppState = {
   trafficMode: 'split',
   remoteDns: true,
   optimisticDns: true,
+  automaticIcmp: true,
   relayFailover: { enabled: false, standbyRelayId: null },
   connectionMode: 'relay',
   routingStrategy: 'smart',
@@ -339,6 +340,10 @@ export const mockApi: GamePathApi = {
   },
   setRemoteDns: async (enabled) => {
     state.remoteDns = enabled
+    return snapshot()
+  },
+  setAutomaticIcmp: async (enabled) => {
+    state.automaticIcmp = enabled
     return snapshot()
   },
   setOptimisticDns: async (enabled) => {

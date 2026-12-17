@@ -99,7 +99,13 @@ function TrafficModeCard({
       <div>
         <span className="eyebrow">Routing scope</span>
         <h2>Choose what enters GamePath</h2>
-        <p>Switch modes at any time before starting a session.</p>
+        <p>
+          {state.trafficMode === 'split'
+            ? state.automaticIcmp === false
+              ? 'Automatic ICMP routing is off in Settings.'
+              : 'Public IPv4 pings use Game first, then VPN when Game is off.'
+            : 'Switch modes at any time before starting a session.'}
+        </p>
       </div>
       <div className="segmented-control" role="group" aria-label="Traffic routing mode">
         <button className={state.trafficMode === 'split' ? 'active' : ''} onClick={() => onChange('split')}>

@@ -1,5 +1,4 @@
-//! ICMP echo through the IP Helper API, shared by the uplink monitor and the
-//! path MTU search.
+//! ICMP echo through the IP Helper API for link checks and adapter exits.
 //!
 //! The echo functions keep their `IO_STATUS_BLOCK` inside the caller's reply
 //! buffer, and Microsoft documents neither when the kernel is finished with it
@@ -21,6 +20,27 @@ use std::time::Duration;
 #[cfg(windows)]
 const REPLY_OVERHEAD: usize = 128;
 const IP_SUCCESS: u32 = 0;
+
+// Both engine processes must recognise each other's physical link checks.
+// Keep their size unchanged, including the DF probes used to measure MTU.
+const LINK_TAG: &[u8; 16] = b"\x7d\x18\x8c\xe2\x63\x42\xd5\x37\x91\x52\x4a\xb8\x47\xe1\x0f\xc3";
+
+#[cfg(windows)]
+fn request_data(size: u16) -> Vec<u8> {
+    let mut data = vec![0x61; usize::from(size)];
+    if let Some(prefix) = data.get_mut(..LINK_TAG.len()) {
+        prefix.copy_from_slice(LINK_TAG);
+    }
+    data
+}
+
+pub fn is_link_probe(destination: Ipv4Addr, df: bool, data: &[u8]) -> bool {
+    let uplink = destination == crate::uplink::PROBE_TARGET && data.len() == 32;
+    let path_mtu = df && data.len() + 28 >= usize::from(crate::mtu::MIN_TUNNEL_MTU);
+    (uplink || path_mtu)
+        && data.starts_with(LINK_TAG)
+        && data[LINK_TAG.len()..].iter().all(|&b| b == 0x61)
+}
 
 /// The parts of `ICMP_ECHO_REPLY` that sit at the same offsets in its 32- and
 /// 64-bit layouts, so the reply reads correctly whichever Windows returns.
@@ -60,8 +80,27 @@ pub fn send(
     dont_fragment: bool,
     timeout: Duration,
 ) -> Option<Option<EchoReply>> {
-    let mut prober = pool::take(usize::from(payload_size) + REPLY_OVERHEAD)?;
-    let replies = prober.echo(destination, source, payload_size, dont_fragment, timeout);
+    send_data(
+        destination,
+        source,
+        &request_data(payload_size),
+        128,
+        dont_fragment,
+        timeout,
+    )
+}
+
+#[cfg(windows)]
+pub(crate) fn send_data(
+    destination: Ipv4Addr,
+    source: Option<Ipv4Addr>,
+    data: &[u8],
+    ttl: u8,
+    dont_fragment: bool,
+    timeout: Duration,
+) -> Option<Option<EchoReply>> {
+    let mut prober = pool::take(data.len() + REPLY_OVERHEAD)?;
+    let replies = prober.echo(destination, source, data, ttl, dont_fragment, timeout);
     let reply = (replies > 0)
         .then(|| EchoReply::parse(prober.reply))
         .flatten();
@@ -124,7 +163,8 @@ mod pool {
         if prober.reply.len() < reply_size {
             // The smaller buffer stays leaked rather than freed, for the same
             // reason the buffers exist at all.
-            prober.reply = Box::leak(vec![0_u8; reply_size.max(256)].into_boxed_slice());
+            prober.reply =
+                Box::leak(vec![0_u8; reply_size.max(256).next_power_of_two()].into_boxed_slice());
         }
         Some(prober)
     }
@@ -141,20 +181,21 @@ mod pool {
             &mut self,
             destination: Ipv4Addr,
             source: Option<Ipv4Addr>,
-            payload_size: u16,
+            request: &[u8],
+            ttl: u8,
             dont_fragment: bool,
             timeout: Duration,
         ) -> u32 {
-            let request = vec![0x61_u8; usize::from(payload_size)];
+            let payload_size = request.len() as u16;
             // On 64-bit Windows the options are read in their 32-bit layout.
             let options = WireOptions {
-                Ttl: 128,
+                Ttl: ttl,
                 Tos: 0,
-                Flags: IP_FLAG_DF as u8,
+                Flags: if dont_fragment { IP_FLAG_DF as u8 } else { 0 },
                 OptionsSize: 0,
                 OptionsData: std::ptr::null_mut(),
             };
-            let options = if dont_fragment {
+            let options = if dont_fragment || ttl != 128 {
                 (&options as *const WireOptions).cast()
             } else {
                 std::ptr::null()
@@ -207,6 +248,27 @@ mod pool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn link_probes_keep_their_size_and_cannot_match_arbitrary_data() {
+        let to = crate::uplink::PROBE_TARGET;
+        for size in [32, 1252, 1472] {
+            let mut data = request_data(size);
+            assert_eq!(data.len(), usize::from(size));
+            assert!(is_link_probe(to, size != 32, &data));
+            data[20] ^= 1;
+            assert!(!is_link_probe(to, size != 32, &data));
+        }
+        assert!(!is_link_probe(to, false, &request_data(0)));
+        assert!(!is_link_probe(to, false, &[0x61; 32]));
+        assert!(!is_link_probe(to, false, &request_data(1472)));
+        assert!(!is_link_probe(
+            Ipv4Addr::LOCALHOST,
+            false,
+            &request_data(32)
+        ));
+    }
 
     #[test]
     fn a_reply_is_read_from_the_offsets_both_layouts_share() {

@@ -381,6 +381,14 @@ const simplifiedChinese: Record<string, string> = {
   'Switch to relay mode': '切换到中继模式',
   'Routing scope': '路由范围',
   'Choose what enters GamePath': '选择进入 GamePath 的流量',
+  'Public IPv4 pings use Game first, then VPN when Game is off.':
+    '公网 IPv4 的 Ping 优先走游戏隧道，游戏隧道关闭时走 VPN。',
+  'Automatic ICMP routing': '自动路由 ICMP',
+  'In split mode, public IPv4 pings from all apps use Game first, then VPN if Game is off. Turn this off to use normal routing and explicit targets.':
+    '在分流模式下，所有应用的公网 IPv4 Ping 优先走游戏隧道，游戏隧道关闭时走 VPN。关闭此选项后，Ping 将遵循正常路由和指定的目标规则。',
+  'Manage automatic ICMP routing in Settings.': '可在设置中管理 ICMP 自动路由。',
+  'Automatic ICMP routing is off in Settings.': '已在设置中关闭 ICMP 自动路由。',
+  'Add the apps and websites that should use the VPN.': '添加需要使用 VPN 的应用和网站。',
   'Switch modes at any time before starting a session.': '启动会话前可随时切换模式。',
   'Selected targets': '所选目标',
   'Whole system': '整个系统',

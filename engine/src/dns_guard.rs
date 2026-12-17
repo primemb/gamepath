@@ -4,7 +4,7 @@ use crate::ipc::PacketCaptureRequest;
 use crate::split_capture::{Handle, dll_path, is_application_path, process_path};
 use gamepath_engine::dns_policy::{DnsRoute, route};
 use gamepath_engine::fragment_router::{Action, FragmentRouter, Route as FragmentRoute};
-use gamepath_engine::policy::compile;
+use gamepath_engine::policy::compile_capture as compile;
 use gamepath_engine::role::Role;
 use std::collections::HashSet;
 use std::sync::Arc;

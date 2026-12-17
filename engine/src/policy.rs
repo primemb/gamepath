@@ -38,6 +38,15 @@ impl InterceptionPlan {
 }
 
 pub fn compile(mode: &str, rules: &[RuleSpec]) -> Result<InterceptionPlan, String> {
+    if mode == "split" && rules.is_empty() {
+        return Err("split mode requires at least one target".into());
+    }
+    compile_capture(mode, rules)
+}
+
+/// Disabling the last target on a running session leaves shared pings and
+/// remote DNS active. Starting a new session still requires a target.
+pub fn compile_capture(mode: &str, rules: &[RuleSpec]) -> Result<InterceptionPlan, String> {
     if mode == "all" {
         return Ok(InterceptionPlan {
             mode: mode.into(),
@@ -46,15 +55,12 @@ pub fn compile(mode: &str, rules: &[RuleSpec]) -> Result<InterceptionPlan, Strin
             folder_prefixes: Vec::new(),
             hostnames: Vec::new(),
             ip_networks: Vec::new(),
-            protocols: vec!["udp".into(), "tcp".into()],
+            protocols: vec!["udp".into(), "tcp".into(), "icmp".into()],
             nodes: HashMap::new(),
         });
     }
     if mode != "split" {
         return Err("traffic mode must be all or split".into());
-    }
-    if rules.is_empty() {
-        return Err("split mode requires at least one target".into());
     }
 
     let mut plan = InterceptionPlan {
@@ -64,7 +70,7 @@ pub fn compile(mode: &str, rules: &[RuleSpec]) -> Result<InterceptionPlan, Strin
         folder_prefixes: Vec::new(),
         hostnames: Vec::new(),
         ip_networks: Vec::new(),
-        protocols: vec!["udp".into(), "tcp".into()],
+        protocols: vec!["udp".into(), "tcp".into(), "icmp".into()],
         nodes: HashMap::new(),
     };
     for rule in rules {
@@ -175,6 +181,14 @@ mod tests {
     fn all_traffic_uses_wintun_without_rules() {
         let plan = compile("all", &[]).unwrap();
         assert_eq!(plan.backend, "wintun");
+    }
+
+    #[test]
+    fn shared_capture_survives_disabling_the_last_target() {
+        assert!(compile("split", &[]).is_err());
+        let plan = compile_capture("split", &[]).unwrap();
+        assert!(plan.ip_networks.is_empty());
+        assert_eq!(plan.protocols, ["udp", "tcp", "icmp"]);
     }
 
     #[test]

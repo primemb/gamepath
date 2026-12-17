@@ -95,7 +95,7 @@ export function VpnRoutingMap({ vpn, onEdit }: { vpn: VpnState; onEdit: () => vo
           <h3 id="vpn-routing-map-title">Which node carries what</h3>
           <small>
             {split
-              ? 'Apps and websites that are not listed here keep your normal connection.'
+              ? 'Manage automatic ICMP routing in Settings.'
               : 'All traffic mode sends everything through the default node.'}
           </small>
         </div>

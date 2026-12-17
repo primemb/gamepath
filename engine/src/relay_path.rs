@@ -918,7 +918,7 @@ impl DirectPath {
             #[cfg(feature = "openvpn")]
             Self::OpenVpn(path) => path.send_probe(packet),
             #[cfg(all(windows, feature = "socks-server"))]
-            Self::Forwarding(path) => path.send_packet(packet),
+            Self::Forwarding(path) => path.send_probe(packet),
         }
     }
 

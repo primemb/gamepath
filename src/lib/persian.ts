@@ -397,6 +397,15 @@ export const persian: Record<string, string> = {
   'Switch to relay mode': 'تغییر به حالت رله',
   'Routing scope': 'دامنه مسیریابی',
   'Choose what enters GamePath': 'انتخاب ترافیک ورودی به GamePath',
+  'Public IPv4 pings use Game first, then VPN when Game is off.':
+    'پینگ‌های عمومی IPv4 از مسیر بازی و در صورت خاموش بودن بازی از مسیر VPN عبور می‌کنند.',
+  'Automatic ICMP routing': 'مسیریابی خودکار ICMP',
+  'In split mode, public IPv4 pings from all apps use Game first, then VPN if Game is off. Turn this off to use normal routing and explicit targets.':
+    'در حالت تفکیک ترافیک، پینگ‌های عمومی IPv4 همهٔ برنامه‌ها ابتدا از مسیر بازی و در صورت خاموش بودن آن از VPN عبور می‌کنند. با خاموش کردن این گزینه، مسیریابی عادی و قانون‌های مقصدهای مشخص‌شده اعمال می‌شوند.',
+  'Manage automatic ICMP routing in Settings.': 'مسیریابی خودکار ICMP را در تنظیمات مدیریت کنید.',
+  'Automatic ICMP routing is off in Settings.': 'مسیریابی خودکار ICMP در تنظیمات خاموش است.',
+  'Add the apps and websites that should use the VPN.':
+    'برنامه‌ها و وب‌سایت‌هایی را که باید از VPN استفاده کنند اضافه کنید.',
   'Switch modes at any time before starting a session.': 'پیش از شروع اتصال، هر زمان می‌توانید حالت را تغییر دهید.',
   'Selected targets': 'مقصدهای انتخاب‌شده',
   'Whole system': 'کل سیستم',

@@ -70,6 +70,7 @@ fn capture_request(slot: &SessionSlot, rules: &Value, foreign: &SlotSummary) -> 
         "rules": rules,
         "remoteDns": remote_dns,
         "dnsCache": slot.dns_cache,
+        "automaticIcmp": slot.automatic_icmp,
         "killSwitch": slot.kill_switch,
         "ownHostnames": slot.own_hostnames,
         "foreignBypass": foreign.bypass,
@@ -205,6 +206,7 @@ fn start_slot(
     }
     runtime.traffic_mode = traffic_mode.clone();
     runtime.remote_dns = remote_dns;
+    runtime.automatic_icmp = payload["automaticIcmp"].as_bool().unwrap_or(true);
     runtime.dns_cache = payload["dnsCache"].as_bool().unwrap_or(true);
     runtime.kill_switch = id == SlotId::Vpn && payload["killSwitch"].as_bool() == Some(true);
     runtime.own_hostnames = own_hostnames(payload);
@@ -636,43 +638,20 @@ pub(crate) fn update_session_rules(
         runtime.log("native L2TP split routes updated without reconnecting");
         return Ok(runtime.native_l2tp_capture.clone());
     }
-    let rules_are_empty = rules.as_array().is_some_and(Vec::is_empty);
-    let previous_rules_are_empty = previous_rules.as_array().is_some_and(Vec::is_empty);
-    if rules_are_empty && !runtime.remote_dns {
-        runtime
-            .engine
-            .as_mut()
-            .ok_or("no active network session")?
-            .request("stop-packet-capture", json!({}))?;
-        runtime.session_rules = rules;
-        runtime.renew_lease();
-        runtime.log("split capture paused because no targets are enabled");
-        return Ok(json!({
-            "state": "idle",
-            "trafficMode": "split",
-            "targetCount": 0,
-        }));
-    }
+    // Even with the last group paused, keep shared pings and remote DNS on
+    // this session. A later rule edit always replaces a running capture.
     let update = capture_request(&runtime, &rules, &foreign);
     let restore = capture_request(&runtime, &previous_rules, &foreign);
     let target_count = rules.as_array().map_or(0, Vec::len);
     let engine = runtime.engine.as_mut().ok_or("no active network session")?;
-    let command = if previous_rules_are_empty {
-        "start-packet-capture"
-    } else {
-        "update-packet-capture"
-    };
+    let command = "update-packet-capture";
     let capture = match engine.request(command, update) {
         Ok(capture) => capture,
         Err(error) => {
             // A failure after WinDivert handles were swapped must not leave
             // the connected session with no capture. Restore the last
             // confirmed policy before reporting the rejected edit.
-            let rollback = if previous_rules_are_empty {
-                engine.request("stop-packet-capture", json!({}))
-            } else {
-                engine.request("start-packet-capture", restore)
-            };
+            let rollback = engine.request("start-packet-capture", restore);
             return match rollback {
                 Ok(_) => Err(format!("could not apply live targets: {error}")),
                 Err(rollback_error) => Err(format!(
@@ -798,7 +777,11 @@ pub(crate) fn reconcile_other_session(id: SlotId, registry: &Arc<Registry>) {
     }
 }
 
-pub(crate) fn session_status(id: SlotId, registry: &Arc<Registry>) -> Result<Value, String> {
+pub(crate) fn session_status(
+    id: SlotId,
+    registry: &Arc<Registry>,
+    automatic_icmp: Option<bool>,
+) -> Result<Value, String> {
     let mut runtime = registry.slot(id).lock().unwrap();
     if runtime.native_l2tp_direct {
         return Ok(native_l2tp_status(&mut runtime));
@@ -812,10 +795,13 @@ pub(crate) fn session_status(id: SlotId, registry: &Arc<Registry>) -> Result<Val
     // The request itself proves the client is alive. Renewing only after the
     // engine answered let a slow engine reply expire a working session.
     runtime.renew_lease();
+    // The main process sends the latest preference on each lease renewal.
+    let automatic_icmp = automatic_icmp.unwrap_or(runtime.automatic_icmp);
+    runtime.automatic_icmp = automatic_icmp;
     let engine = runtime.engine.as_mut().ok_or("no active network session")?;
     let status = match engine.exited() {
         Some(exit) => Err(exit),
-        None => engine_status(engine),
+        None => engine_status(engine, automatic_icmp),
     };
     let (mut result, capture) = match status {
         Ok(status) => status,
@@ -834,9 +820,15 @@ pub(crate) fn session_status(id: SlotId, registry: &Arc<Registry>) -> Result<Val
     Ok(result)
 }
 
-fn engine_status(engine: &mut EngineProcess) -> Result<(Value, Value), String> {
+fn engine_status(
+    engine: &mut EngineProcess,
+    automatic_icmp: bool,
+) -> Result<(Value, Value), String> {
     let session = engine.request("wireguard-session-status", json!({}))?;
-    let capture = engine.request("packet-capture-status", json!({}))?;
+    let capture = engine.request(
+        "packet-capture-status",
+        json!({"automaticIcmp": automatic_icmp}),
+    )?;
     Ok((session, capture))
 }
 
@@ -1029,6 +1021,18 @@ mod tests {
 
     /// A live rule edit replaces the capture with this request, so the
     /// session's cache choice has to travel with it.
+    #[test]
+    fn automatic_echo_routing_survives_rule_changes_in_both_slots() {
+        for id in [SlotId::Game, SlotId::Vpn] {
+            let mut slot = SessionSlot::new(id);
+            for enabled in [true, false, true] {
+                slot.automatic_icmp = enabled;
+                let request = capture_request(&slot, &json!([]), &SlotSummary::idle(None));
+                assert_eq!(request["automaticIcmp"], enabled);
+            }
+        }
+    }
+
     #[test]
     fn the_dns_cache_choice_reaches_every_capture_request() {
         let mut slot = SessionSlot::new(SlotId::Vpn);

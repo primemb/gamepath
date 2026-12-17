@@ -453,6 +453,7 @@ export type AppState = {
   remoteDns: boolean
   /** Repeated lookups answered at once from a cache refreshed through the tunnel; read at connect. */
   optimisticDns: boolean
+  automaticIcmp: boolean
   connectionMode: ConnectionMode
   /** Smart uses the best two paths, more while one is unstable; manual duplicates across every healthy path. */
   routingStrategy: 'smart' | 'manual'
@@ -650,6 +651,7 @@ export type GamePathApi = {
   removeRuleGroup: (id: string) => Promise<AppState>
   setTrafficMode: (mode: 'all' | 'split') => Promise<AppState>
   setRemoteDns: (enabled: boolean) => Promise<AppState>
+  setAutomaticIcmp: (enabled: boolean) => Promise<AppState>
   setOptimisticDns: (enabled: boolean) => Promise<AppState>
   setStartWithWindows: (enabled: boolean) => Promise<AppState>
   configureLanProxy: (input: LanProxySettingsInput) => Promise<AppState>

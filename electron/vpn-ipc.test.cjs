@@ -105,6 +105,23 @@ test('connecting sends the node, rules and settings to the vpn slot', async () =
   assert.equal(result.vpn.session.status, 'connected')
   // Optimistic DNS is on unless the shared setting turns it off.
   assert.equal(start.dnsCache, true)
+  assert.equal(start.automaticIcmp, true)
+})
+
+test('the VPN uses the saved ICMP preference and picks up changes without a restart', async () => {
+  const { feature, invoke, state, calls } = harness({ saved: { automaticIcmp: false } })
+  await invoke('vpn:add-socks5', socks5)
+  await invoke('vpn:add-rule', { kind: 'application', value: 'C:\\Apps\\chat.exe' })
+  await invoke('vpn:connect')
+  assert.equal(calls.find((call) => call.command === 'start-session').payload.automaticIcmp, false)
+  const before = calls.length
+  for (const enabled of [true, false]) {
+    state.automaticIcmp = enabled
+    await feature.controller.poll()
+    assert.deepEqual(calls.at(-1), { command: 'session-status', payload: { slot: 'vpn', automaticIcmp: enabled } })
+  }
+  assert.equal(calls.length, before + 2)
+  await feature.controller.shutdown()
 })
 
 test('the VPN follows the shared optimistic DNS setting', async () => {

@@ -143,6 +143,8 @@ pub(crate) struct PacketCaptureRequest {
     /// choosing it; someone who never heard of the setting should be protected.
     #[serde(default = "enabled")]
     pub(crate) remote_dns: bool,
+    #[serde(default = "enabled")]
+    pub(crate) automatic_icmp: bool,
     /// Answer repeated tunnelled lookups from an optimistic cache, see
     /// [`gamepath_engine::dns_cache`].
     #[serde(default = "enabled")]
@@ -254,6 +256,16 @@ mod tests {
                     .unwrap();
             assert_eq!(request.remote_dns, asked);
         }
+    }
+
+    #[test]
+    fn automatic_echo_routing_defaults_on_and_respects_opt_out() {
+        let mut payload = json!({"trafficMode": "split"});
+        let request: PacketCaptureRequest = serde_json::from_value(payload.clone()).unwrap();
+        assert!(request.automatic_icmp);
+        payload["automaticIcmp"] = json!(false);
+        let request: PacketCaptureRequest = serde_json::from_value(payload).unwrap();
+        assert!(!request.automatic_icmp);
     }
 
     /// On unless switched off, including for a service that predates it.

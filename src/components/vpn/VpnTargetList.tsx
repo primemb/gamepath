@@ -165,7 +165,7 @@ export function VpnTargetList({
         <div className="vpn-empty-targets">
           <Globe2 size={20} aria-hidden="true" />
           <strong>Nothing selected yet</strong>
-          <p>Add the apps and websites that should use the VPN. Everything else keeps your normal connection.</p>
+          <p>Add the apps and websites that should use the VPN.</p>
         </div>
       )}
     </section>
