@@ -1564,9 +1564,25 @@ function refreshDesktopStatus(forceWindow = false) {
     const status = currentDesktopStatus()
     desktopIcons.update(status, tray, mainWindow, forceWindow)
     refreshTrayMenu(status)
+    sessionChanged()
   } catch (error) {
     logger.warn(`Could not update desktop status: ${error.message}`)
   }
+}
+
+let sessionSentToWindow = null
+
+/**
+ * Pushes a session the main process replaced on its own (a lost session being
+ * restarted, a relay failover, a restart giving up) to the window. The window
+ * polls only while connected, so without this it stayed on "Starting…" after
+ * a restart had already reconnected.
+ */
+function sessionChanged() {
+  if (!state || state.session === sessionSentToWindow) return
+  sessionSentToWindow = state.session
+  if (mainWindow && !mainWindow.isDestroyed())
+    mainWindow.webContents.send('session:changed', structuredClone(state.session))
 }
 
 function showMainWindow() {

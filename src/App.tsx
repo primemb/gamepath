@@ -100,6 +100,7 @@ function App() {
 
   // The main process pushes VPN changes; the window keeps no timer for them.
   useEffect(() => api.vpn.onChanged((vpn) => setState((current) => current && { ...current, vpn })), [])
+  useEffect(() => api.onSessionChanged((session) => setState((current) => current && { ...current, session })), [])
 
   useEffect(() => {
     if (state?.session.status !== 'connected') return

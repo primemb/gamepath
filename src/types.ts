@@ -692,6 +692,8 @@ export type GamePathApi = {
   startSession: () => Promise<AppState>
   stopSession: () => Promise<AppState>
   refreshSession: () => Promise<AppState>
+  /** Called when the main process replaces the game session on its own, such as restarting a lost one. */
+  onSessionChanged: (callback: (session: AppState['session']) => void) => () => void
   vpn: VpnApi
 }
 

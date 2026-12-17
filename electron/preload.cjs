@@ -70,6 +70,11 @@ contextBridge.exposeInMainWorld('gamepath', {
   startSession: () => ipcRenderer.invoke('engine:start'),
   stopSession: () => ipcRenderer.invoke('engine:stop'),
   refreshSession: () => ipcRenderer.invoke('engine:session-status'),
+  onSessionChanged: (callback) => {
+    const handler = (_event, session) => callback(session)
+    ipcRenderer.on('session:changed', handler)
+    return () => ipcRenderer.removeListener('session:changed', handler)
+  },
   vpn: {
     importWireGuard: () => ipcRenderer.invoke('vpn:import-wireguard'),
     chooseOpenVpn: () => ipcRenderer.invoke('vpn:choose-openvpn'),
