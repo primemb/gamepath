@@ -113,6 +113,34 @@ pub struct Session {
     inbound: Vec<Vec<u8>>,
 }
 
+/// Copies of the exit notice sent when a session ends, so one lost datagram
+/// does not leave the login held.
+const EXIT_NOTICE_COPIES: usize = 3;
+
+impl Drop for Session {
+    /// Tells a udp server the client is leaving, as `--explicit-exit-notify`
+    /// does. Without it the server keeps the login until its keepalive timeout
+    /// (often a minute or more), and a provider that caps simultaneous logins
+    /// answers the next dial - a route redial, or a session restarted straight
+    /// away - with AUTH_FAILED. Over tcp the closed connection says the same.
+    fn drop(&mut self) {
+        if self.protocol != Protocol::Udp {
+            return;
+        }
+        let Some(channel) = self.channels.last_mut() else {
+            return;
+        };
+        for _ in 0..EXIT_NOTICE_COPIES {
+            let Ok(sealed) = channel.exit_notice() else {
+                return;
+            };
+            if self.link.send(&sealed, Urgency::Reliable).is_err() {
+                return;
+            }
+        }
+    }
+}
+
 impl Session {
     /// Dials the server and runs the whole setup, returning once packets can
     /// flow.

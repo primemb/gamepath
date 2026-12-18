@@ -25,6 +25,13 @@ pub const PING: [u8; 16] = [
     0x2a, 0x18, 0x7b, 0xf3, 0x64, 0x1e, 0xb4, 0xcb, 0x07, 0xed, 0x2d, 0x0a, 0x98, 0x1f, 0xc7, 0x48,
 ];
 
+/// OpenVPN's `--explicit-exit-notify` message: the OCC magic followed by the
+/// `OCC_EXIT` opcode (6), as `occ.c` builds it.
+pub const EXIT_NOTICE: [u8; 17] = [
+    0x28, 0x7f, 0x34, 0x6b, 0xd4, 0xef, 0x7a, 0x81, 0x2d, 0x56, 0xb8, 0xd3, 0xaf, 0xc5, 0x45, 0x9c,
+    0x06,
+];
+
 /// The random material each side contributes to the data-channel keys.
 ///
 /// The client sends all three fields; the server answers with the two random
@@ -623,6 +630,10 @@ impl DataChannel {
         self.seal(&PING)
     }
 
+    pub fn exit_notice(&mut self) -> Result<Vec<u8>, String> {
+        self.seal(&EXIT_NOTICE)
+    }
+
     pub fn key_id(&self) -> u8 {
         self.key_id
     }
@@ -820,6 +831,30 @@ mod tests {
         let mut server = peer_of(&material, DataCipher::Aes256Gcm, Some(1));
         let sealed = client.keepalive().unwrap();
         assert_eq!(server.open(&sealed).unwrap(), None);
+    }
+
+    #[test]
+    fn the_exit_notice_reaches_the_server_as_occ_exit() {
+        let material = KeyMaterial::derive(
+            &KeySource {
+                pre_master: [1; 48],
+                random1: [1; 32],
+                random2: [1; 32],
+            },
+            &[1; 32],
+            &[1; 32],
+            &[1; 8],
+            &[2; 8],
+        );
+        let mut client =
+            DataChannel::new(&material, DataCipher::Aes256Gcm, Digest::Sha1, Some(1), 0).unwrap();
+        let mut server = peer_of(&material, DataCipher::Aes256Gcm, Some(1));
+        let opened = server
+            .open(&client.exit_notice().unwrap())
+            .unwrap()
+            .unwrap();
+        assert_eq!(opened.len(), 17);
+        assert_eq!(opened[16], 6, "OCC_EXIT");
     }
 
     #[test]
